@@ -484,6 +484,14 @@ impl ServiceReply {
         }
     }
 
+    /// Name of the connection state carried by a `connectStatus` reply, e.g. `ONLINE`.
+    pub fn connect_state(&self) -> Option<&str> {
+        match self.subtype.as_deref() {
+            Some("connectStatus") => self.status_code_des.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn format_human(&self) -> String {
         let subtype = self.subtype.as_deref().unwrap_or("-");
         let profile = self.profile_name.as_deref().unwrap_or("-");

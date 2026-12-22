@@ -72,6 +72,18 @@ hillstone-scc-cli auth accept-server-cert true
 hillstone-scc-cli crypto encrypt "secret"
 ```
 
+## Exit Status of `connect`
+
+`connect` runs until the session ends, so a supervisor such as systemd can restart it:
+
+| Status | Meaning |
+|---|---|
+| `0` | Disconnected on `Ctrl+C` or `SIGTERM` |
+| `77` | The gateway rejected the credentials, or the account is locked or its password expired. Do not retry automatically (`RestartPreventExitStatus=77`) |
+| other | The session went offline, or the service is unreachable or closed the connection |
+
+With `enable_auto_reconnect = true` the service first tries to recover a dropped session itself; `connect` exits only once it gives up.
+
 ## Credential Storage
 
 Secrets (`password` and `pin`) are never required in plaintext inside `config.toml`. Resolution priority during `connect`:

@@ -1,5 +1,6 @@
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
@@ -33,8 +34,30 @@ use hillstone_scc_cli::service::{
     check_service_status, render_systemd_unit, start_service, stop_service,
 };
 
+/// Exit status of `connect` when the gateway rejects the credentials (sysexits
+/// EX_NOPERM). Supervisors should not retry it: repeated attempts can lock the account.
+const EXIT_AUTH_REJECTED: u8 = 77;
+
+#[derive(Debug, thiserror::Error)]
+#[error("gateway rejected the credentials ({0})")]
+struct AuthRejected(String);
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("Error: {err:?}");
+            if err.is::<AuthRejected>() {
+                ExitCode::from(EXIT_AUTH_REJECTED)
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+async fn run() -> Result<()> {
     let cli = Cli::parse();
 
     // Load config using initial path resolution first so config values can fill defaults.
@@ -215,6 +238,7 @@ async fn cmd_connect(
         .or(profile.accept_server_cert)
         .unwrap_or(false);
     let _foreground = args.foreground || !args.no_wait;
+    let mut last_error: Option<String> = None;
 
     loop {
         tokio::select! {
@@ -236,11 +260,24 @@ async fn cmd_connect(
                         if let Some(follow_up) = maybe_handle_interactive(&val, profile_name, accept_cert)? {
                             client.send_json(&follow_up).await?;
                         }
+                        let reply = ServiceReply::from_value(val);
+                        match reply.connect_state() {
+                            // The service keeps the IPC connection open after the session
+                            // ends and never retries on its own once it reports OFFLINE.
+                            Some("OFFLINE") => {
+                                client.quit().await;
+                                return session_ended(last_error, args.query_auth_type);
+                            }
+                            Some("ONLINE") => last_error = None,
+                            Some(state) if state.starts_with("ERR_") || last_error.is_none() && is_failure(state) => {
+                                last_error = Some(state.to_owned());
+                            }
+                            _ => {}
+                        }
                     }
                     Some(IpcEvent::Heartbeat | IpcEvent::Ack) => {}
                     Some(IpcEvent::Quit | IpcEvent::Closed) | None => {
-                        info!("IPC connection closed by service");
-                        break;
+                        return Err(anyhow!("IPC connection closed by service"));
                     }
                 }
             }
@@ -248,6 +285,28 @@ async fn cmd_connect(
     }
 
     Ok(())
+}
+
+fn is_failure(state: &str) -> bool {
+    ["CLOSE", "FAIL", "TIMEOUT", "TIME_OUT", "ERROR"]
+        .iter()
+        .any(|word| state.contains(word))
+}
+
+fn session_ended(last_error: Option<String>, query_only: bool) -> Result<()> {
+    match last_error {
+        Some(state)
+            if matches!(
+                state.as_str(),
+                "ERR_AUTH_USER_OR_PASS" | "ERR_AUTH_FAIL" | "ERR_AUTH_USER_ACCOUNT_LOCK"
+            ) || state.starts_with("ERR_PASSWORD_") =>
+        {
+            Err(AuthRejected(state).into())
+        }
+        Some(state) => Err(anyhow!("VPN session went offline ({state})")),
+        None if query_only => Ok(()),
+        None => Err(anyhow!("VPN session went offline")),
+    }
 }
 
 fn build_start_request(
