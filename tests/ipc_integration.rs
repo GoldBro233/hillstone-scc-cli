@@ -32,10 +32,8 @@ async fn mock_service_full_ipc_lifecycle() {
         while let Ok(frame) = read_frame(&mut reader).await {
             match frame.msg_type {
                 IpcMsgType::Heartbeat => {
+                    // Match real HillstoneSecureConnectService, which does not echo Heartbeat frames.
                     saw_heartbeat = true;
-                    write_frame(&mut writer, &IpcFrame::heartbeat())
-                        .await
-                        .unwrap();
                 }
                 IpcMsgType::Ack => {}
                 IpcMsgType::Quit => {
@@ -67,17 +65,29 @@ async fn mock_service_full_ipc_lifecycle() {
                                 .unwrap();
                         }
                         Some("get") => {
-                            saw_get_state = true;
-                            assert_eq!(msg["getType"], "state");
-                            let reply = json!({
-                                "type": "reply",
-                                "subtype": "pushStatus",
-                                "profileName": "corp",
-                                "status": "online"
-                            });
-                            write_frame(&mut writer, &IpcFrame::common_json(&reply).unwrap())
-                                .await
-                                .unwrap();
+                            if msg.get("subtype").and_then(Value::as_str) == Some("queryStatus") {
+                                let reply = json!({
+                                    "type": "reply",
+                                    "subtype": "serviceState",
+                                    "state": 0,
+                                    "vnicDriverType": 3
+                                });
+                                write_frame(&mut writer, &IpcFrame::common_json(&reply).unwrap())
+                                    .await
+                                    .unwrap();
+                            } else {
+                                saw_get_state = true;
+                                assert_eq!(msg["getType"], "state");
+                                let reply = json!({
+                                    "type": "reply",
+                                    "subtype": "pushStatus",
+                                    "profileName": "corp",
+                                    "status": "online"
+                                });
+                                write_frame(&mut writer, &IpcFrame::common_json(&reply).unwrap())
+                                    .await
+                                    .unwrap();
+                            }
                         }
                         Some("stop") => {
                             saw_stop = true;

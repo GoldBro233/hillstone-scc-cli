@@ -9,7 +9,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tracing::{debug, trace, warn};
 
-use crate::protocol::{read_frame, write_frame, IpcFrame, IpcMsgType, ProtocolError};
+use crate::protocol::{
+    read_frame, write_frame, IpcFrame, IpcMsgType, ProtocolError, QueryStatusRequest,
+};
 
 #[derive(Debug, Error)]
 pub enum IpcError {
@@ -254,22 +256,12 @@ impl IpcClient {
 
     pub async fn ping(&mut self, timeout: Duration) -> Result<Duration, IpcError> {
         let start = Instant::now();
-        self.send_heartbeat().await?;
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                return Err(IpcError::Timeout(timeout));
-            }
-            match tokio::time::timeout(remaining, self.events_rx.recv()).await {
-                Ok(Some(IpcEvent::Heartbeat | IpcEvent::Ack)) => return Ok(start.elapsed()),
-                Ok(Some(IpcEvent::Json(_))) => continue,
-                Ok(Some(IpcEvent::Quit | IpcEvent::Closed)) | Ok(None) => {
-                    return Err(IpcError::Closed);
-                }
-                Err(_) => return Err(IpcError::Timeout(timeout)),
-            }
-        }
+        // Real HillstoneSecureConnectService does not echo empty Heartbeat frames back;
+        // probe with queryStatus and measure RTT to the JSON reply (e.g. serviceState).
+        let probe = QueryStatusRequest::new().to_value()?;
+        self.send_json(&probe).await?;
+        let _ = self.recv_json(timeout).await?;
+        Ok(start.elapsed())
     }
 
     /// Gracefully sends a Quit frame and stops background tasks.
