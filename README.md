@@ -18,11 +18,12 @@ Binary output: `target/release/hillstone-scc-cli`
 |---|---|---|
 | Config file | `$XDG_CONFIG_HOME/hillstone-scc-cli/config.toml` (falls back to `/etc/hillstone-scc-cli/config.toml` if present) | `/etc/hillstone-scc-cli/config.toml` |
 | Data (`userDataPath`) | `$XDG_DATA_HOME/hillstone-scc-cli` | `/var/lib/hillstone-scc-cli` |
+| Credentials fallback (`0700`/`0600`) | `$XDG_DATA_HOME/hillstone-scc-cli/credentials` | `/var/lib/hillstone-scc-cli/credentials` |
 | State / Logs | `$XDG_STATE_HOME/hillstone-scc-cli` (`logs/`) | `/var/log/hillstone-scc-cli` |
 | Cache | `$XDG_CACHE_HOME/hillstone-scc-cli` | `/var/cache/hillstone-scc-cli` |
 | Runtime | `$XDG_RUNTIME_DIR/hillstone-scc-cli` | `/run/hillstone-scc-cli` |
 | Resources (`serverResourcePath`) | Auto-discovered (`$XDG_DATA_HOME/...`, `/usr/share/hillstone-scc-cli/resources`, `/opt/HillstoneSecureConnect/resources`, or `../unpacked/files/resources`) | Same discovery order or `--resource-dir` |
-| Service binary | Auto-discovered (`/usr/libexec/hillstone-scc/HillstoneSecureConnectService`, `/usr/local/libexec/hillstone-scc/...`, `/opt/HillstoneSecureConnect/bin/...`, or `../unpacked/files/bin/...`) | Same discovery order or `--service-bin` |
+| Service binary | Auto-discovered (`/usr/lib/hillstone-scc-cli/HillstoneSecureConnectService`, `/usr/local/lib/hillstone-scc-cli/...`, `/usr/libexec/hillstone-scc/...`, `/opt/HillstoneSecureConnect/bin/...`, or `../unpacked/files/bin/...`) | Same discovery order or `--service-bin` |
 | IPC port file | `/tmp/HillstoneSecureConnectipc` (override with `--port-file`) | `/tmp/HillstoneSecureConnectipc` |
 
 ## Quick Start
@@ -42,9 +43,13 @@ hillstone-scc-cli service print-systemd
 hillstone-scc-cli service status
 hillstone-scc-cli ping
 
-# Connect using profile + password from environment variable
-export HILLSTONE_VPN_PASSWORD='...'
-hillstone-scc-cli -p default connect --password-env HILLSTONE_VPN_PASSWORD
+# Save credentials securely (Freedesktop Secret Service or 0700/0600 fallback)
+hillstone-scc-cli -p default cred set
+hillstone-scc-cli -p default cred status
+hillstone-scc-cli -p default cred delete
+
+# Connect using profile + stored credentials (or prompt without echo on TTY)
+hillstone-scc-cli -p default connect
 
 # Connect purely via CLI flags
 hillstone-scc-cli connect \
@@ -64,6 +69,18 @@ hillstone-scc-cli auth accept-server-cert true
 # Test HSCA0 sensitive-field encoding/decoding
 hillstone-scc-cli crypto encrypt "secret"
 ```
+
+## Credential Storage
+
+Secrets (`password` and `pin`) are never required in plaintext inside `config.toml`. Resolution priority during `connect`:
+
+1. Explicit CLI flags (`--password`, `--password-stdin`, `--password-file`, `--password-env`)
+2. **systemd Credentials** (`$CREDENTIALS_DIRECTORY/hillstone-scc-<profile>-<kind>` or `$CREDENTIALS_DIRECTORY/<kind>`, e.g. via `systemd-creds encrypt` and `LoadCredentialEncrypted=`)
+3. **Freedesktop Secret Service** (`org.freedesktop.secrets`, e.g. GNOME Keyring / KWallet / KeePassXC, skipped in `--system` mode or when `use_keyring = false`)
+4. Config `password_file` / `password_env` (warns if file permissions are looser than `0600`)
+5. **Dedicated `0700`/`0600` credential file** (`$XDG_DATA_HOME/hillstone-scc-cli/credentials/<profile>.<kind>` or `/var/lib/hillstone-scc-cli/credentials/<profile>.<kind>`)
+6. Legacy plaintext `password` in `config.toml` (logs a warning recommending `cred set`)
+7. Interactive no-echo TTY prompt (for password auth when stdin is a terminal)
 
 ## Notes
 

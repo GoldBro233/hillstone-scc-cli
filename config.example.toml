@@ -14,7 +14,7 @@ timeout_ms = 10000
 
 [service]
 # Override path to HillstoneSecureConnectService binary if not in standard FHS paths
-# binary = "/usr/libexec/hillstone-scc/HillstoneSecureConnectService"
+# binary = "/usr/lib/hillstone-scc-cli/HillstoneSecureConnectService"
 # Override path to resources directory (AppCtrl.json, etc.)
 # resource_dir = "/usr/share/hillstone-scc-cli/resources"
 auto_start = false
@@ -29,10 +29,13 @@ system = false
 server = "vpn.example.com"
 port = 4433
 username = "alice"
-# Prefer password_env or password_file over plaintext password:
+# Recommended: store secrets via `hillstone-scc-cli -p default cred set`
+# (uses Freedesktop Secret Service or a dedicated 0700/0600 credential file, or systemd $CREDENTIALS_DIRECTORY).
+# use_keyring = true
+# Alternatives:
 # password_env = "HILLSTONE_VPN_PASSWORD"
-# password_file = "/run/secrets/vpn_password"
-# password = ""
+# password_file = "/run/credentials/hillstone-scc-default-password"
+# password = ""  # discouraged: plaintext in config.toml
 auth_type = "pwd"
 # auth_server_display_name = ""
 desc = "Default Hillstone VPN Profile"

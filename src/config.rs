@@ -99,6 +99,7 @@ pub struct ProfileConfig {
     pub pin: Option<String>,
     pub pin_env: Option<String>,
     pub pin_file: Option<PathBuf>,
+    pub use_keyring: Option<bool>,
     pub log_level: Option<String>,
 }
 
@@ -189,7 +190,7 @@ fn strip_trailing_newline(mut s: String) -> String {
 pub fn render_example_config(paths: &AppPaths) -> String {
     let service_line = match &paths.service_binary {
         Some(p) => format!("binary = \"{}\"", p.display()),
-        None => "# binary = \"/usr/libexec/hillstone-scc/HillstoneSecureConnectService\"".to_owned(),
+        None => "# binary = \"/usr/lib/hillstone-scc-cli/HillstoneSecureConnectService\"".to_owned(),
     };
     let resource_line = format!("resource_dir = \"{}\"", paths.resource_dir.display());
     let port_file_line = format!("port_file = \"{}\"", paths.port_file.display());
@@ -201,6 +202,8 @@ pub fn render_example_config(paths: &AppPaths) -> String {
 # User (XDG):   $XDG_CONFIG_HOME/hillstone-scc-cli/config.toml
 # System (FHS): /etc/hillstone-scc-cli/config.toml
 # Keep file permissions at 0600 if storing credentials.
+# Recommended: save password via `hillstone-scc-cli -p default cred set`
+# (uses Freedesktop Secret Service or a 0700/0600 credential file, or systemd $CREDENTIALS_DIRECTORY).
 
 [ipc]
 host = "127.0.0.1"
@@ -224,10 +227,13 @@ system = {system_val}
 server = "vpn.example.com"
 port = 4433
 username = "alice"
-# Prefer password_env or password_file over plaintext password:
+# Recommended: store secrets via `hillstone-scc-cli -p default cred set`
+# Set use_keyring = false to skip Freedesktop Secret Service lookup in headless setups.
+# use_keyring = true
+# Alternatives:
 # password_env = "HILLSTONE_VPN_PASSWORD"
-# password_file = "/run/secrets/vpn_password"
-# password = ""
+# password_file = "/run/credentials/hillstone-scc-default-password"
+# password = ""  # discouraged: plaintext in config.toml
 auth_type = "pwd"
 # auth_server_display_name = ""
 desc = "Default Hillstone VPN Profile"

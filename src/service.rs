@@ -143,7 +143,7 @@ pub async fn stop_service() -> Result<String> {
 pub fn render_systemd_unit(binary: Option<&Path>) -> String {
     let exec_start = binary
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "/usr/libexec/hillstone-scc/HillstoneSecureConnectService".to_owned());
+        .unwrap_or_else(|| "/usr/lib/hillstone-scc-cli/HillstoneSecureConnectService".to_owned());
     format!(
         r#"[Unit]
 Description=Hillstone Secure Connect Core VPN Service (Headless)
@@ -162,6 +162,8 @@ RuntimeDirectory=hillstone-scc-cli
 RuntimeDirectoryMode=0755
 StateDirectory=hillstone-scc-cli
 LogsDirectory=hillstone-scc-cli
+# Optional for headless systemd-creds secret injection into CLI units:
+# LoadCredentialEncrypted=hillstone-scc-default-password:/etc/credstore.encrypted/hillstone-scc-default-password
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
 

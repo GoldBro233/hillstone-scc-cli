@@ -9,10 +9,18 @@ use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
 
 use hillstone_scc_cli::cli::{
-    AuthCommand, Cli, Command, ConnectArgs, CryptoCommand, ServiceCommand, StatusArgs, StatusTarget,
+    AuthCommand, Cli, Command, ConnectArgs, CredCommand, CryptoCommand, ServiceCommand, StatusArgs,
+    StatusTarget,
 };
 use hillstone_scc_cli::config::{
     resolve_secret, write_initial_config, AppConfig, ProfileConfig, SecretSources,
+};
+use hillstone_scc_cli::credentials::{
+    credential_file_path, file_permission_info, file_store_delete, file_store_get,
+    find_systemd_credential, keyring_account, keyring_delete, keyring_get,
+    read_systemd_credential, store_credential, strip_trailing_newline,
+    warn_if_insecure_permissions, CredentialStatusReport, DeleteBackend, KeyringLookup,
+    SecretKind,
 };
 use hillstone_scc_cli::crypto::{decode_sensitive_value, encode_sensitive_value};
 use hillstone_scc_cli::ipc::{IpcClient, IpcEvent};
@@ -135,6 +143,9 @@ async fn main() -> Result<()> {
         Command::Paths => cmd_paths(&paths, cli.json),
         Command::InitConfig(args) => cmd_init_config(&paths, args.output, args.force),
         Command::Crypto { action } => cmd_crypto(action),
+        Command::Cred { action } => {
+            cmd_cred(action, &cfg, &paths, &profile_name, cli.json)
+        }
     }
 }
 
@@ -272,32 +283,34 @@ fn build_start_request(
         .clone()
         .or_else(|| profile.username.clone());
 
-    let password_plain = resolve_secret(SecretSources {
-        label: "password",
-        cli_value: args.password.as_deref(),
-        cli_stdin: args.password_stdin,
-        cli_file: args.password_file.as_deref(),
-        cli_env: args.password_env.as_deref(),
-        cfg_file: profile.password_file.as_deref(),
-        cfg_env: profile.password_env.as_deref(),
-        cfg_value: profile.password.as_deref(),
-    })?;
+    let password_plain = resolve_connect_secret(
+        SecretKind::Password,
+        profile_name,
+        profile,
+        paths,
+        args.password.as_deref(),
+        args.password_stdin,
+        args.password_file.as_deref(),
+        args.password_env.as_deref(),
+        !args.query_auth_type && matches!(auth_type.as_str(), "pwd" | "pwdWithCert"),
+    )?;
     let encrypted_password = match password_plain {
         Some(pw) if !pw.is_empty() => Some(encode_sensitive_value(&pw)?),
         Some(_) => Some(String::new()),
         None => None,
     };
 
-    let pin_plain = resolve_secret(SecretSources {
-        label: "pin",
-        cli_value: args.pin.as_deref(),
-        cli_stdin: false,
-        cli_file: args.pin_file.as_deref(),
-        cli_env: args.pin_env.as_deref(),
-        cfg_file: profile.pin_file.as_deref(),
-        cfg_env: profile.pin_env.as_deref(),
-        cfg_value: profile.pin.as_deref(),
-    })?;
+    let pin_plain = resolve_connect_secret(
+        SecretKind::Pin,
+        profile_name,
+        profile,
+        paths,
+        args.pin.as_deref(),
+        false,
+        args.pin_file.as_deref(),
+        args.pin_env.as_deref(),
+        false,
+    )?;
     let encrypted_pin_code = match pin_plain {
         Some(pin) if !pin.is_empty() => Some(encode_sensitive_value(&pin)?),
         Some(_) => Some(String::new()),
@@ -745,6 +758,19 @@ fn cmd_paths(paths: &AppPaths, json_out: bool) -> Result<()> {
         paths.data_dir.exists()
     );
     println!(
+        "creds_dir:    {} (exists={})",
+        paths.credentials_dir.display(),
+        paths.credentials_dir.exists()
+    );
+    println!(
+        "systemd_cred: {}",
+        paths
+            .systemd_credentials_dir
+            .as_ref()
+            .map(|p| format!("{} (exists={})", p.display(), p.exists()))
+            .unwrap_or_else(|| "<unset>".to_owned())
+    );
+    println!(
         "state_dir:    {} (exists={})",
         paths.state_dir.display(),
         paths.state_dir.exists()
@@ -799,10 +825,7 @@ fn cmd_crypto(action: CryptoCommand) -> Result<()> {
             None => {
                 let mut buf = String::new();
                 io::stdin().read_to_string(&mut buf)?;
-                while buf.ends_with('\n') || buf.ends_with('\r') {
-                    buf.pop();
-                }
-                Ok(buf)
+                Ok(strip_trailing_newline(buf))
             }
         }
     };
@@ -818,6 +841,300 @@ fn cmd_crypto(action: CryptoCommand) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_connect_secret(
+    kind: SecretKind,
+    profile_name: &str,
+    profile: &ProfileConfig,
+    paths: &AppPaths,
+    cli_value: Option<&str>,
+    cli_stdin: bool,
+    cli_file: Option<&std::path::Path>,
+    cli_env: Option<&str>,
+    prompt_if_missing: bool,
+) -> Result<Option<String>> {
+    // 1. Explicit CLI flags take highest precedence.
+    if let Some(val) = cli_value {
+        return Ok(Some(val.to_owned()));
+    }
+    if cli_stdin || cli_file.is_some() || cli_env.is_some() {
+        if let Some(path) = cli_file {
+            warn_if_insecure_permissions(path, kind.as_str());
+        }
+        return resolve_secret(SecretSources {
+            label: kind.as_str(),
+            cli_value: None,
+            cli_stdin,
+            cli_file,
+            cli_env,
+            cfg_file: None,
+            cfg_env: None,
+            cfg_value: None,
+        });
+    }
+
+    // 2. systemd credentials ($CREDENTIALS_DIRECTORY).
+    if let Some((path, val)) =
+        read_systemd_credential(paths.systemd_credentials_dir.as_deref(), profile_name, kind)?
+    {
+        debug!(path = %path.display(), kind = %kind, "loaded credential from systemd CREDENTIALS_DIRECTORY");
+        return Ok(Some(val));
+    }
+
+    // 3. Freedesktop Secret Service keyring (user desktop mode).
+    if !paths.system_mode && profile.use_keyring.unwrap_or(true) {
+        match keyring_get(profile_name, kind) {
+            KeyringLookup::Found(val) => {
+                debug!(profile = %profile_name, kind = %kind, "loaded credential from Secret Service keyring");
+                return Ok(Some(val));
+            }
+            KeyringLookup::NotFound => {}
+            KeyringLookup::Unavailable(reason) => {
+                debug!(%reason, "Secret Service keyring unavailable during lookup");
+            }
+        }
+    }
+
+    // 4. Config *_file / *_env.
+    let (cfg_file, cfg_env, cfg_value) = match kind {
+        SecretKind::Password => (
+            profile.password_file.as_deref(),
+            profile.password_env.as_deref(),
+            profile.password.as_deref(),
+        ),
+        SecretKind::Pin => (
+            profile.pin_file.as_deref(),
+            profile.pin_env.as_deref(),
+            profile.pin.as_deref(),
+        ),
+    };
+    if cfg_file.is_some() || cfg_env.is_some() {
+        if let Some(path) = cfg_file {
+            warn_if_insecure_permissions(path, &format!("{kind}_file"));
+        }
+        return resolve_secret(SecretSources {
+            label: kind.as_str(),
+            cli_value: None,
+            cli_stdin: false,
+            cli_file: None,
+            cli_env: None,
+            cfg_file,
+            cfg_env,
+            cfg_value: None,
+        });
+    }
+
+    // 5. Dedicated 0700/0600 credentials file store.
+    if let Some((path, val)) = file_store_get(&paths.credentials_dir, profile_name, kind)? {
+        debug!(path = %path.display(), kind = %kind, "loaded credential from 0600 file store");
+        return Ok(Some(val));
+    }
+
+    // 6. Legacy plaintext value in config.toml (emit warning).
+    if let Some(plain) = cfg_value {
+        warn_if_insecure_permissions(&paths.config_file, "config.toml");
+        warn!(
+            profile = %profile_name,
+            kind = %kind,
+            "using plaintext {kind} from config.toml; migrate with `hillstone-scc-cli -p {profile_name} cred set --kind {kind}`"
+        );
+        return Ok(Some(plain.to_owned()));
+    }
+
+    // 7. Interactive no-echo TTY prompt when required for password auth.
+    if prompt_if_missing && io::stdin().is_terminal() {
+        let prompt = format!("Enter VPN {kind} for profile '{profile_name}': ");
+        let entered = rpassword::prompt_password(prompt)
+            .with_context(|| format!("failed to read {kind} from terminal"))?;
+        return Ok(Some(entered));
+    }
+
+    Ok(None)
+}
+
+fn cmd_cred(
+    action: CredCommand,
+    cfg: &AppConfig,
+    paths: &AppPaths,
+    profile_name: &str,
+    json_out: bool,
+) -> Result<()> {
+    match action {
+        CredCommand::Set {
+            kind,
+            backend,
+            stdin,
+        } => {
+            let secret = if stdin {
+                let mut buf = String::new();
+                io::stdin()
+                    .read_to_string(&mut buf)
+                    .with_context(|| format!("failed to read {kind} from stdin"))?;
+                strip_trailing_newline(buf)
+            } else {
+                rpassword::prompt_password(format!(
+                    "Enter {kind} for profile '{profile_name}': "
+                ))
+                .with_context(|| format!("failed to read {kind} from terminal"))?
+            };
+            if secret.is_empty() {
+                return Err(anyhow!("refusing to store an empty {kind}"));
+            }
+            let target = store_credential(
+                backend,
+                paths.system_mode,
+                &paths.credentials_dir,
+                profile_name,
+                kind,
+                &secret,
+            )?;
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::to_string(&serde_json::json!({
+                        "stored": true,
+                        "profile": profile_name,
+                        "kind": kind,
+                        "backend": target,
+                    }))?
+                );
+            } else {
+                println!("Stored {kind} for profile '{profile_name}' in {target}");
+            }
+            Ok(())
+        }
+        CredCommand::Status { kind } => {
+            let profile = cfg.profile(profile_name);
+            let keyring_key = keyring_account(profile_name, kind)?;
+            let keyring_state = if paths.system_mode {
+                "skipped (system mode)".to_owned()
+            } else {
+                match keyring_get(profile_name, kind) {
+                    KeyringLookup::Found(_) => "present".to_owned(),
+                    KeyringLookup::NotFound => "not found".to_owned(),
+                    KeyringLookup::Unavailable(reason) => format!("unavailable ({reason})"),
+                }
+            };
+
+            let systemd_path =
+                find_systemd_credential(paths.systemd_credentials_dir.as_deref(), profile_name, kind)?;
+            let file_path = credential_file_path(&paths.credentials_dir, profile_name, kind)?;
+            let file_present = file_path.is_file();
+            let (file_mode, file_insecure) = if file_present {
+                file_permission_info(&file_path)
+            } else {
+                (None, false)
+            };
+
+            let (cfg_file, cfg_env, cfg_plaintext) = match (profile, kind) {
+                (Some(p), SecretKind::Password) => (
+                    p.password_file.as_ref().map(|x| x.display().to_string()),
+                    p.password_env.clone(),
+                    p.password.as_ref().map(|s| !s.is_empty()).unwrap_or(false),
+                ),
+                (Some(p), SecretKind::Pin) => (
+                    p.pin_file.as_ref().map(|x| x.display().to_string()),
+                    p.pin_env.clone(),
+                    p.pin.as_ref().map(|s| !s.is_empty()).unwrap_or(false),
+                ),
+                (None, _) => (None, None, false),
+            };
+            let config_env_is_set = cfg_env.as_deref().map(|k| std::env::var_os(k).is_some());
+
+            let report = CredentialStatusReport {
+                profile: profile_name.to_owned(),
+                kind,
+                keyring_key,
+                keyring_state,
+                systemd_credential_path: systemd_path.as_ref().map(|p| p.display().to_string()),
+                systemd_credential_present: systemd_path.is_some(),
+                file_path: file_path.display().to_string(),
+                file_present,
+                file_mode,
+                file_insecure,
+                config_password_file: cfg_file,
+                config_password_env: cfg_env,
+                config_env_is_set,
+                config_plaintext_present: cfg_plaintext,
+            };
+
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!("profile:      {}", report.profile);
+                println!("kind:         {}", report.kind);
+                println!("keyring:      {} ({})", report.keyring_state, report.keyring_key);
+                println!(
+                    "systemd_cred: {}",
+                    report
+                        .systemd_credential_path
+                        .as_deref()
+                        .unwrap_or("<not present>")
+                );
+                println!(
+                    "file_store:   {} (present={}{})",
+                    report.file_path,
+                    report.file_present,
+                    report
+                        .file_mode
+                        .as_deref()
+                        .map(|m| format!(", mode={m}{}", if report.file_insecure { " INSECURE" } else { "" }))
+                        .unwrap_or_default()
+                );
+                println!(
+                    "config_file:  {}",
+                    report.config_password_file.as_deref().unwrap_or("<unset>")
+                );
+                println!(
+                    "config_env:   {}{}",
+                    report.config_password_env.as_deref().unwrap_or("<unset>"),
+                    report
+                        .config_env_is_set
+                        .map(|b| if b { " (set)" } else { " (unset)" })
+                        .unwrap_or_default()
+                );
+                println!("config_plain: {}", report.config_plaintext_present);
+            }
+            Ok(())
+        }
+        CredCommand::Delete { kind, backend } => {
+            let mut removed_keyring = false;
+            let mut removed_file = false;
+            if matches!(backend, DeleteBackend::All | DeleteBackend::Keyring) && !paths.system_mode {
+                match keyring_delete(profile_name, kind) {
+                    Ok(v) => removed_keyring = v,
+                    Err(err) => {
+                        if backend == DeleteBackend::Keyring {
+                            return Err(err);
+                        }
+                        warn!(error = %err, "could not remove keyring entry");
+                    }
+                }
+            }
+            if matches!(backend, DeleteBackend::All | DeleteBackend::File) {
+                removed_file = file_store_delete(&paths.credentials_dir, profile_name, kind)?;
+            }
+
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::to_string(&serde_json::json!({
+                        "profile": profile_name,
+                        "kind": kind,
+                        "removed_keyring": removed_keyring,
+                        "removed_file": removed_file,
+                    }))?
+                );
+            } else {
+                println!(
+                    "Deleted {kind} for profile '{profile_name}' (keyring={removed_keyring}, file={removed_file})"
+                );
+            }
+            Ok(())
+        }
+    }
 }
 
 fn print_reply(val: &Value, json_out: bool) {

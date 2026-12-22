@@ -15,6 +15,8 @@ pub struct AppPaths {
     pub config_file: PathBuf,
     pub config_dir: PathBuf,
     pub data_dir: PathBuf,
+    pub credentials_dir: PathBuf,
+    pub systemd_credentials_dir: Option<PathBuf>,
     pub state_dir: PathBuf,
     pub log_dir: PathBuf,
     pub cache_dir: PathBuf,
@@ -120,11 +122,16 @@ impl AppPaths {
             .or_else(|| non_empty_env_path("HILLSTONE_SCC_PORT_FILE"))
             .unwrap_or_else(|| PathBuf::from(DEFAULT_PORT_FILE));
 
+        let credentials_dir = data_dir.join("credentials");
+        let systemd_credentials_dir = non_empty_env_path("CREDENTIALS_DIRECTORY");
+
         Self {
             system_mode,
             config_file,
             config_dir,
             data_dir,
+            credentials_dir,
+            systemd_credentials_dir,
             state_dir,
             log_dir,
             cache_dir,
@@ -139,6 +146,7 @@ impl AppPaths {
     pub fn ensure_dirs(&self) -> io::Result<()> {
         let private_dirs = [
             &self.config_dir,
+            &self.credentials_dir,
             &self.state_dir,
             &self.log_dir,
             &self.runtime_dir,
@@ -190,6 +198,8 @@ fn discover_resource_dir(user_data_dir: &Path) -> PathBuf {
 
 fn discover_service_binary() -> Option<PathBuf> {
     let mut candidates = vec![
+        PathBuf::from(format!("/usr/lib/{APP_NAME}/{SERVICE_BINARY_NAME}")),
+        PathBuf::from(format!("/usr/local/lib/{APP_NAME}/{SERVICE_BINARY_NAME}")),
         PathBuf::from(format!("/usr/libexec/hillstone-scc/{SERVICE_BINARY_NAME}")),
         PathBuf::from(format!(
             "/usr/local/libexec/hillstone-scc/{SERVICE_BINARY_NAME}"
@@ -281,6 +291,10 @@ mod tests {
         assert_eq!(paths.config_dir, PathBuf::from("/etc/hillstone-scc-cli"));
         assert_eq!(paths.config_file, PathBuf::from("/etc/hillstone-scc-cli/config.toml"));
         assert_eq!(paths.data_dir, PathBuf::from("/var/lib/hillstone-scc-cli"));
+        assert_eq!(
+            paths.credentials_dir,
+            PathBuf::from("/var/lib/hillstone-scc-cli/credentials")
+        );
         assert_eq!(paths.state_dir, PathBuf::from("/var/log/hillstone-scc-cli"));
         assert_eq!(paths.log_dir, PathBuf::from("/var/log/hillstone-scc-cli"));
         assert_eq!(paths.cache_dir, PathBuf::from("/var/cache/hillstone-scc-cli"));

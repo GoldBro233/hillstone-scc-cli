@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::credentials::{CredentialBackend, DeleteBackend, SecretKind};
+
 #[derive(Debug, Parser)]
 #[command(
     name = "hillstone-scc-cli",
@@ -102,6 +104,13 @@ pub enum Command {
     Crypto {
         #[command(subcommand)]
         action: CryptoCommand,
+    },
+
+    /// Securely store, inspect, or delete credentials (Secret Service / systemd / 0600 file)
+    #[command(visible_alias = "credential")]
+    Cred {
+        #[command(subcommand)]
+        action: CredCommand,
     },
 }
 
@@ -332,4 +341,38 @@ pub enum CryptoCommand {
     Encrypt { value: Option<String> },
     /// Decrypt HSCA0 Base64 value back into plaintext
     Decrypt { value: Option<String> },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CredCommand {
+    /// Save a credential using Secret Service keyring or 0600 file store
+    Set {
+        /// Secret kind to save
+        #[arg(long, value_enum, default_value_t = SecretKind::Password)]
+        kind: SecretKind,
+
+        /// Storage backend (auto tries Secret Service first in user mode, then 0600 file)
+        #[arg(long, value_enum, default_value_t = CredentialBackend::Auto)]
+        backend: CredentialBackend,
+
+        /// Read secret from stdin instead of prompting interactively on TTY
+        #[arg(long)]
+        stdin: bool,
+    },
+    /// Show which credential sources are configured (never prints secrets)
+    Status {
+        /// Secret kind to inspect
+        #[arg(long, value_enum, default_value_t = SecretKind::Password)]
+        kind: SecretKind,
+    },
+    /// Delete stored credentials for the active profile
+    Delete {
+        /// Secret kind to delete
+        #[arg(long, value_enum, default_value_t = SecretKind::Password)]
+        kind: SecretKind,
+
+        /// Storage backend(s) to remove from
+        #[arg(long, value_enum, default_value_t = DeleteBackend::All)]
+        backend: DeleteBackend,
+    },
 }
