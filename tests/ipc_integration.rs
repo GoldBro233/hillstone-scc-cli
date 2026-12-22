@@ -194,6 +194,9 @@ async fn mock_service_full_ipc_lifecycle() {
     let stop_reply = client.recv_json(Duration::from_secs(2)).await.unwrap();
     assert_eq!(stop_reply["statusCodeDes"], "disconnected");
 
+    // Ensure the background heartbeat task (200ms interval) emits at least one frame before Quit.
+    tokio::time::sleep(Duration::from_millis(260)).await;
+
     // 5. Graceful Quit
     client.quit().await;
 
