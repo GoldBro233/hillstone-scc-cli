@@ -1,0 +1,60 @@
+# hillstone-scc-cli configuration example
+#
+# User (XDG):   $XDG_CONFIG_HOME/hillstone-scc-cli/config.toml (default: ~/.config/hillstone-scc-cli/config.toml)
+# System (FHS): /etc/hillstone-scc-cli/config.toml
+# Permissions:  chmod 600 config.toml
+
+[ipc]
+host = "127.0.0.1"
+# Optional fixed port; leave unset to discover dynamically from port_file
+# port = 35421
+port_file = "/tmp/HillstoneSecureConnectipc"
+heartbeat_ms = 1000
+timeout_ms = 10000
+
+[service]
+# Override path to HillstoneSecureConnectService binary if not in standard FHS paths
+# binary = "/usr/libexec/hillstone-scc/HillstoneSecureConnectService"
+# Override path to resources directory (AppCtrl.json, etc.)
+# resource_dir = "/usr/share/hillstone-scc-cli/resources"
+auto_start = false
+
+[defaults]
+profile = "default"
+log_level = "info"
+# Use FHS system paths instead of XDG user paths when true
+system = false
+
+[profiles.default]
+server = "vpn.example.com"
+port = 4433
+username = "alice"
+# Prefer password_env or password_file over plaintext password:
+# password_env = "HILLSTONE_VPN_PASSWORD"
+# password_file = "/run/secrets/vpn_password"
+# password = ""
+auth_type = "pwd"
+# auth_server_display_name = ""
+desc = "Default Hillstone VPN Profile"
+sslvpn_only = false
+ui_admin = false
+enable_gmssl = false
+enable_spa = false
+spa_port = 0
+enable_verify_server_cert = true
+accept_server_cert = false
+enable_auto_reconnect = false
+enable_link_select = false
+optimal_channel = false
+gateway_detect = false
+# preferred_gateway_name = ""
+comm_optim_mode = 0
+heartbeat_timeout = 30
+# cert_type = ""
+# cert_path = ""
+# cert_name = ""
+# cert_alias = ""
+# pin_env = "HILLSTONE_VPN_PIN"
+# pin_file = ""
+# pin = ""
+# log_level = "info"
