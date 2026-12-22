@@ -1,6 +1,6 @@
 [package]
 name = "hillstone-scc-cli"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 description = "Lightweight local IPC CLI for Hillstone Secure Connect Service (headless, FHS & XDG compliant)"
 license = "MIT"

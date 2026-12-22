@@ -288,9 +288,12 @@ async fn cmd_connect(
 }
 
 fn is_failure(state: &str) -> bool {
-    ["CLOSE", "FAIL", "TIMEOUT", "TIME_OUT", "ERROR"]
-        .iter()
-        .any(|word| state.contains(word))
+    [
+        "ERR", "FAIL", "CLOSE", "TIMEOUT", "TIME_OUT", "UNREACHABLE", "DISCONNECT", "INVALID",
+        "EXPIRED", "YET_VALID", "WRONG",
+    ]
+    .iter()
+    .any(|word| state.contains(word))
 }
 
 fn session_ended(last_error: Option<String>, query_only: bool) -> Result<()> {

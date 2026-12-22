@@ -93,10 +93,18 @@ async fn wait(child: tokio::process::Child) -> (Option<i32>, String) {
 
 #[tokio::test]
 async fn offline_exits_with_failure_and_reason() {
-    let states = ["CONNECTING", "SSL_CONNECT_CLOSE_UNEXPECTLY", "OFFLINE"];
-    let (code, stderr, _) = run_connect("offline", &states, End::KeepOpen).await;
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("SSL_CONNECT_CLOSE_UNEXPECTLY"), "{stderr}");
+    for (state, reason) in [
+        ("SSL_CONNECT_CLOSE_UNEXPECTLY", "offline (SSL_CONNECT_CLOSE_UNEXPECTLY)"),
+        ("GATEWAY_UNREACHABLE", "offline (GATEWAY_UNREACHABLE)"),
+        ("VNIC_ERR_IP_SET_FAILED", "offline (VNIC_ERR_IP_SET_FAILED)"),
+        // Ordinary progress is not a reason.
+        ("KEY_EXCHANGE_DATA", "offline\n"),
+    ] {
+        let states = ["CONNECTING", state, "OFFLINE"];
+        let (code, stderr, _) = run_connect(state, &states, End::KeepOpen).await;
+        assert_eq!(code, Some(1), "{stderr}");
+        assert!(stderr.contains(reason), "{stderr}");
+    }
 }
 
 #[tokio::test]
