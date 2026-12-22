@@ -12,6 +12,8 @@ cargo build --release
 
 Binary output: `target/release/hillstone-scc-cli`
 
+Prebuilt x86_64 Linux binaries are attached to each [GitHub Release](https://github.com/GoldBro233/hillstone-scc-cli/releases), with checksums in `SHA256SUMS`.
+
 ## Directory Layout (XDG & FHS)
 
 | Purpose | User mode (XDG default) | System mode (`--system` / FHS) |
@@ -94,6 +96,12 @@ Secrets (`password` and `pin`) are never required in plaintext inside `config.to
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```
+
+### Releasing
+
+1. Bump `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and push to `main`.
+2. Wait for the `main` build to finish; it saves the Cargo cache that the tag build restores.
+3. Push the matching tag (`vX.Y.Z`). CI builds, tests, and publishes the release.
 
 ## Arch Linux / AUR Packaging
 
