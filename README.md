@@ -77,3 +77,11 @@ hillstone-scc-cli crypto encrypt "secret"
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```
+
+## Arch Linux / AUR Packaging
+
+The companion AUR recipe strips the Qt5 GUI, bundled Qt/ICU libraries, and desktop shell from the official Hillstone Linux `.run` installer, keeping only the headless `HillstoneSecureConnectService` daemon and resources alongside this CLI and an FHS `hillstone-scc.service` systemd unit.
+
+## License
+
+This CLI is licensed under the [MIT License](LICENSE). The proprietary `HillstoneSecureConnectService` binary distributed by Hillstone Networks is not included in this repository and remains subject to Hillstone Networks' license terms.
